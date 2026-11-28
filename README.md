@@ -5,63 +5,76 @@
 **🔗 Live demo: [settlewatch.onrender.com](https://settlewatch.onrender.com)**: settlement dashboard over ~500k trades.
 Try [client positions](https://settlewatch.onrender.com/clients?clientId=CL01234),
 [book a trade](https://settlewatch.onrender.com/book), the
-[REST API](https://settlewatch.onrender.com/api/settlements/summary) or
-[live metrics](https://settlewatch.onrender.com/actuator/prometheus).
+[REST API](https://settlewatch.onrender.com/api/settlements/summary) or the
+[incidents raised by the SRE bot](https://settlewatch.onrender.com/incidents).
 <sub>Hosted on a free tier: if it's been idle, the first load takes about a minute while the app wakes up.</sub>
 
 SettleWatch books securities trades, runs them through a T+1 settlement cycle (settled, pending or failed,
-with real fail reasons such as SSI mismatches) and reports client positions. Around that core it has the
-production tooling a bank runs on: tuned SQL, Prometheus metrics, Grafana dashboards, alerting, and a
-Python SRE bot. The bot turns an alert into a diagnosed, ITIL-prioritised Jira ticket.
+with real fail reasons such as SSI mismatches) and reports client positions. Around that core is the
+production tooling a bank runs on: tuned SQL, metrics, dashboards, alerting, and a Python SRE bot that turns
+every alert into a diagnosed, ITIL-prioritised incident ticket. **All of it runs live on free tiers.**
 
-![Grafana dashboard during a settlement-failure drill](docs/images/grafana-dashboard.png)
+![Grafana dashboard during incident drills](docs/images/grafana-dashboard.png)
+
+## Measured results
+
+From an end-to-end rehearsal of the free deployment (512 MB / 0.1 CPU container, 500k trades). Methods in [docs/metrics.md](docs/metrics.md).
+
+- **Detects and diagnoses incidents in about 3.6 minutes (mean of 3 drills: 164–255 s)**, from fault to prioritised ticket. The diagnosis named the injected fault **3 out of 3** times. Alert firing → ticket takes 18–26 s.
+- **Caught a real regression on its own:** after a redeploy, the cold JVM pushed p95 latency past 500 ms. The bot raised a P3, ruled out the database and pointed at the application tier.
+- **p50 9 ms / p95 103 ms** API latency at 2 req/s on **0.1 CPU**, with 0 errors across 2,100+ requests including drills.
+- **SQL tuning on 1M trades:** hot queries **38–52 ms → 0.2–0.9 ms**; client blotter under 16 concurrent clients **523 ms → 1.2 ms** (31 → 12,937 queries/s).
+- **Fits the free tiers:** app + bot use **~280 MiB of 512 MiB**, **~1,065 of 10,000** free metric series, and quiet mode cuts the app's idle database activity from **~13 transactions/min to zero**, so serverless Postgres can sleep.
+- **57 automated tests** (Java unit, Testcontainers integration, Python against real PostgreSQL); every push is tested, built and redeployed.
 
 ## Highlights
 
 | | |
 |---|---|
-| **SQL tuning** | 1M trades. Five hot queries went from **38–52 ms to 0.2–0.9 ms** (48–220x). Under 16 concurrent clients the client-blotter query went from **523 ms to 1.2 ms** average latency, and from 31 to 12,937 queries/s. [Details](docs/performance.md) |
-| **Self-diagnosis** | Drop a production index and the bot's latency diagnosis names *that index* as the root cause and gives the fix command. |
-| **Incident automation** | Prometheus alert → Alertmanager → Python bot → Jira ticket with probable cause, evidence, sample trades, slow queries, log lines and runbook link. Repeat alerts are de-duplicated, and a resolved alert adds a comment to its ticket. |
-| **Fault injection** | Chaos endpoints rehearse three incident types (fail spike, API latency, DB pool exhaustion). The bot recognises drills and marks those tickets `[DRILL]`. |
-| **Lessons learned** | 10 real build and deploy problems, each with root cause, fix and prevention, including a credential rotation. [See below](#what-broke-and-how-i-fixed-it). |
-| **Delivery** | GitHub Actions: Java unit and Testcontainers tests, Python tests, promtool/amtool config validation, multi-arch Docker images to GHCR, auto-deploy to Render (free) or one-click SSH deploy to a VM. |
+| **Incident automation** | Grafana alert → authenticated webhook → SRE bot gathers PromQL, `pg_stat_statements`, `pg_stat_activity`, failure breakdowns and app logs → probable cause, evidence, actions, ITIL priority → incident on the [Incidents page](docs/images/incidents.png) (optionally mirrored to Jira). De-duplicated, and auto-resolved when the alert clears. |
+| **Self-diagnosis** | Drop a production index and the bot names *that index* as the root cause with the fix command. Inject a fault and it labels the ticket `[DRILL]`. |
+| **Drills as a workflow** | The **Incident drill** GitHub Action injects a fault into the live app and reports time to detect, diagnosis correctness and time to recover. |
+| **Monitoring as code** | One spec generates the Prometheus rules (local) and the Grafana-managed rules (cloud). `tools/grafana_setup.py` provisions the dashboard, webhook, route and rules idempotently. CI fails if generated config drifts. |
+| **SQL tuning** | Index design from `EXPLAIN ANALYZE`, a partial index of 160 kB instead of 30 MB, and an unused 44 MB index removed. [Details](docs/performance.md) |
+| **Secure public demo** | Separate tokens for fault injection, metrics scraping and the alert webhook (constant-time checks, tested 401s). |
+| **Lessons learned** | 13 real problems with root cause, fix and prevention, from a transaction-proxy bug to free-tier architecture and a credential rotation. [See below](#what-broke-and-how-i-fixed-it). |
 
-## Architecture
+## Architecture (live, all free)
 
 ```mermaid
 flowchart LR
-    UI[Thymeleaf ops console] --> API
-    LG[Load generator] --> API
-    subgraph App["Spring Boot 3 / Java 21"]
-        API[REST API<br/>trades, positions, summary]
-        ENG[Settlement engine<br/>T+1 sweep, SKIP LOCKED]
-        CH[Chaos endpoints]
-        MET[Micrometer metrics]
+    U[Users / recruiters] --> APP
+    subgraph Render["Render free web service · 512 MB / 0.1 CPU"]
+        APP[Spring Boot 3 / Java 21<br/>REST API · Thymeleaf console<br/>settlement engine · chaos endpoints]
+        BOT[SRE bot · Python<br/>embedded on 127.0.0.1:8000]
+        APP -- /ops/alerts relay --> BOT
+        BOT -. reads logs .-> APP
     end
-    API --> PG[(PostgreSQL 16<br/>Flyway, tuned indexes,<br/>pg_stat_statements)]
-    ENG --> PG
-    MET -- /actuator/prometheus --> PR[Prometheus<br/>6 alert rules]
-    PR --> GF[Grafana dashboard]
-    PR --> AM[Alertmanager]
-    AM -- webhook --> BOT[SRE bot · Python]
-    BOT -- PromQL --> PR
-    BOT -- pg_stat_statements,<br/>pg_stat_activity, trades --> PG
-    BOT -- app logs --> App
-    BOT --> JIRA[Jira Cloud<br/>or Markdown dry-run]
-    GH[GitHub Actions] -- images --> GHCR[(GHCR)] --> VM[Cloud VM<br/>Oracle Always Free / AWS]
+    APP --> PG[(Neon Postgres<br/>trades · incidents)]
+    BOT -- diagnosis queries,<br/>incidents --> PG
+    GC[Grafana Cloud<br/>hosted Prometheus · dashboard<br/>6 alert rules] -- scrape /actuator/prometheus<br/>every 60 s · bearer token --> APP
+    GC -- alert webhook · bearer token --> APP
+    BOT -- PromQL --> GC
+    BOT -. optional .-> JIRA[Jira Cloud]
+    GH[GitHub Actions<br/>CI · seed · Grafana setup · drills] -- image --> GHCR[(GHCR)] -- deploy hook --> Render
 ```
+
+**Why it's shaped like this:** the free tier allows one always-on service, so the bot runs inside the app's
+container. Grafana Cloud stores the metrics and evaluates the alerts, and its scrape every minute also keeps
+the service awake. Incidents live in Postgres because the container's disk is wiped on every deploy. The full
+reasoning is in [lessons-learned #11–13](docs/lessons-learned.md#11-free-hosting-cant-run-five-services-so-the-architecture-changed).
+Locally, `docker compose` runs the same components as separate containers (Prometheus, Alertmanager, Grafana, bot).
 
 | Layer | Tech |
 |---|---|
-| Front end | Thymeleaf server-rendered console (dashboard, client positions, trade booking, retry failed trades) |
+| Front end | Thymeleaf console: dashboard, client positions, trade booking, retry failed trades, incidents |
 | Middle tier | Java 21, Spring Boot 3.5, Spring Data JPA, Bean Validation, RFC 7807 errors, virtual threads |
-| Back end | PostgreSQL 16, Flyway migrations, partial and composite indexes, `FOR UPDATE SKIP LOCKED` |
-| Observability | Micrometer → Prometheus, Grafana (provisioned as code), Alertmanager |
-| SRE automation | Python 3.12, Flask, psycopg 3, Jira Cloud REST API v3 (Atlassian Document Format) |
-| DevOps | Docker multi-stage multi-arch builds, Docker Compose, GitHub Actions, GHCR, Oracle Cloud / AWS |
+| Back end | PostgreSQL 16, Flyway, partial and composite indexes, `FOR UPDATE SKIP LOCKED` |
+| Observability | Micrometer, Prometheus / Grafana Cloud, Grafana-managed alerting, Alertmanager (local) |
+| SRE automation | Python 3.12, Flask/gunicorn, psycopg 3, Jira Cloud REST API v3 |
+| DevOps | Multi-stage multi-arch Docker, GitHub Actions (CI, deploy hook, seed, monitoring setup, drills), GHCR, Render, Neon |
 
-## Quick start
+## Quick start (local)
 
 Needs Docker with Compose v2.24 or later.
 
@@ -74,38 +87,25 @@ docker compose --profile load up -d loadgen      # steady trade flow so the dash
 | URL | What |
 |---|---|
 | http://localhost:8080 | Ops console |
-| http://localhost:3000 | Grafana (dashboard opens on the home page; admin/admin) |
+| http://localhost:8080/incidents | Incidents raised by the SRE bot |
+| http://localhost:3000 | Grafana (admin/admin) |
 | http://localhost:9090/alerts | Prometheus alert rules |
-| http://localhost:8000/tickets | Tickets the SRE bot raised (dry-run mode) |
 
 ### Run an incident drill
 
 ```bash
-curl -XPOST 'localhost:8080/api/admin/chaos/failure-rate?rate=0.5'
-# ~2-3 min later: SettlementFailureSpike fires, and the bot opens a P1 ticket
-curl localhost:8000/incidents
-curl localhost:8000/tickets/OPS-1
-curl -XPOST localhost:8080/api/admin/chaos/reset
+python3 tools/drill.py failure-spike      # or: latency, db-pool (use HOG_CONNECTIONS=9 for the local pool of 10)
 ```
 
-Other drills (latency, pool exhaustion, dropped index) are listed in [docs/runbooks.md](docs/runbooks.md#rehearsing-incidents-game-day).
-The bot can also diagnose on demand: `docker compose exec sre-bot python -m sre_bot diagnose HighApiLatency`.
+Or by hand: `curl -XPOST 'localhost:8080/api/admin/chaos/failure-rate?rate=0.5'`, wait about 3 minutes, open
+http://localhost:8080/incidents, then `curl -XPOST localhost:8080/api/admin/chaos/reset`.
+More drills, including a dropped index, are in [docs/runbooks.md](docs/runbooks.md#rehearsing-incidents-game-day).
 
-### Real Jira tickets
+## Example: incident raised automatically
 
-Create a free Jira Cloud site and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens), then:
+![Incidents page](docs/images/incidents.png)
 
-```bash
-export JIRA_BASE_URL=https://your-site.atlassian.net JIRA_EMAIL=you@example.com \
-       JIRA_API_TOKEN=... JIRA_PROJECT_KEY=OPS
-docker compose up -d sre-bot
-```
-
-Without these variables the bot runs in dry-run mode and writes the same ticket as Markdown.
-
-## Example: ticket raised automatically
-
-From a real drill run, trimmed:
+Each incident has a timeline and the full ticket ([screenshot](docs/images/incident-detail.png)). From a real drill run, trimmed:
 
 ```
 [DRILL] [P1] SettlementFailureSpike: Settlement fail rate above 10% over the last 10 minutes
@@ -146,8 +146,10 @@ Recommended actions
 | `GET` | `/api/clients/{clientId}/positions` | Net settled positions |
 | `GET` | `/api/settlements/summary` | Counts by status, due backlog, fails by reason (24h) |
 | `POST` | `/api/settlements/sweep` | Run a settlement sweep now |
-| `GET/POST` | `/api/admin/chaos/...` | Fault injection (`failure-rate`, `latency`, `hog-connections`, `reset`) |
-| `GET` | `/actuator/health`, `/actuator/prometheus` | Health and metrics |
+| `GET/POST` | `/api/admin/chaos/...` | Fault injection (`failure-rate`, `latency`, `hog-connections`, `reset`); POST needs `X-Admin-Token` when set |
+| `GET` | `/ops/incidents`, `/ops/incidents/{key}`, `/ops/incidents/stats` | Incidents raised by the SRE bot, with detection and open-time stats |
+| `POST` | `/ops/alerts` | Alert webhook (Grafana or Alertmanager), relayed to the SRE bot; bearer token |
+| `GET` | `/actuator/health/liveness`, `/actuator/prometheus` | Health (no DB call) and metrics (bearer token when set) |
 
 ## SQL performance
 
@@ -175,12 +177,15 @@ Full write-up with root causes: **[docs/lessons-learned.md](docs/lessons-learned
 | 2 | App crashed only inside Docker | Slim JRE lacked the `jdk.random` module | Used `java.util.Random`; CI builds and tests the image, not just the jar |
 | 3 | "BUILD SUCCESS" while the integration test was skipped | Testcontainers too old for Docker Engine 29's API | Upgraded to 1.21.4; 22/22 tests run, 0 skipped |
 | 4 | New index used 44 MB and was never chosen by the planner | Too few rows per client for an index-only scan to win | Removed it; every index must prove a plan change in `EXPLAIN ANALYZE` |
-| 5 | SRE bot's first ticket exposed a 74 ms full-scan query | `COUNT(*) GROUP BY status` scans the whole table | Logged as a known problem with fix options |
+| 5 | SRE bot's first ticket exposed a 74 ms full-scan query | `COUNT(*) GROUP BY status` scans the whole table | Short cache to cap scans; counter table is the proper fix (and I retracted an over-optimistic first measurement) |
 | 6 | No international credit card for Oracle/AWS free tiers | Domestic RuPay card | Card-free split: Render (app) + Neon (Postgres); monitoring demoed via Compose |
 | 7 | Free host has 512 MB RAM / 0.1 CPU | JVM defaults would exceed it | Reproduced limits locally, tuned JVM flags: **~230 MB used** |
 | 8 | Flyway migration lock fails on Neon's default URL | PgBouncer transaction pooling | Direct endpoint; converted libpq URL to JDBC format |
 | 9 | Seed pipeline failed with a misleading socket error | Secret missing, so empty URL, so `psql` fell back to a local socket | Workflow validates and masks the secret and fails fast with a clear message |
 | 10 | Database password exposed in plain text while debugging | Human error during setup | **Rotated** in Neon, updated Render env + GitHub secret, verified health; secrets only in secret stores |
+| 11 | Free tier allows one always-on service; the monitoring stack needs five | 750 free hours/month | Bot embedded in the app container; Grafana Cloud does metrics and alerting; incidents stored in Postgres |
+| 12 | A 10-second background job would exhaust Neon's free compute in about 17 days | Constant polling keeps serverless Postgres awake | Quiet mode: idle app database activity ~13 transactions/min → 0 (measured) |
+| 13 | Public demo exposed fault injection, metrics and the webhook | Open endpoints | Three separate tokens, constant-time checks, integration tests for the 401s |
 
 ## Development
 
@@ -195,34 +200,36 @@ createdb settlewatch && mvn spring-boot:run
 cd sre-bot && pip install -r requirements-dev.txt && pytest
 python -m sre_bot serve      # webhook on :8000
 
-# Grafana dashboard is generated, so edit the script, not the JSON
-python3 tools/build_dashboard.py
+# Alert rules (Prometheus + Grafana) and the dashboard are generated from one spec
+python3 tools/build_monitoring.py
 ```
 
-Tests: 22 Java tests (domain state machine, service, settlement engine, MVC, full-stack Testcontainers)
-and 17 Python tests (diagnosis rules, Jira client, dedupe and resolve flow).
+Tests: 35 Java (29 unit, 6 integration against PostgreSQL via Testcontainers) and 22 Python (diagnosis rules,
+Jira client, dedupe/resolve flow, incident lifecycle against a real PostgreSQL when `TEST_DATABASE_URL` is set).
 
 ## Deployment
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push and PR. On `main` it also
-publishes multi-arch (amd64 + arm64) images `ghcr.io/<owner>/settlewatch` and `settlewatch-sre-bot`.
-The **Deploy to server** workflow is manual: it pulls a chosen image tag onto a VM over SSH and
-smoke-tests `/actuator/health`. Rolling back means redeploying an older commit SHA.
+**Live, free, no credit card:** Render (app + embedded bot), Neon (Postgres), Grafana Cloud (metrics, dashboard,
+alerting). Step-by-step: [docs/deploy-free.md](docs/deploy-free.md).
 
-- **Live setup (free, no credit card):** app on Render + Postgres on Neon, see [docs/deploy-free.md](docs/deploy-free.md).
-  Every push to `main` is tested, built into an image and redeployed automatically. An UptimeRobot ping keeps
-  it awake and alerts on downtime. Demo data is loaded by a GitHub Actions seed workflow.
-- **Full stack on one VM** (Prometheus, Grafana, SRE bot): AWS EC2 on new-account free credits, see [docs/deploy-aws.md](docs/deploy-aws.md),
-  or Oracle Cloud Always Free, see [docs/deploy-oracle.md](docs/deploy-oracle.md)
+| Workflow | What it does |
+|---|---|
+| **CI** (every push / PR) | Java + Python tests, rule validation, config drift check, multi-arch images to GHCR, Render redeploy via deploy hook |
+| **Seed database** | Loads mock trades into the hosted Postgres |
+| **Configure Grafana Cloud** | Provisions the dashboard, webhook, notification route and alert rules |
+| **Incident drill** | Injects a fault into the live app and reports detection, diagnosis and recovery |
+| **Deploy to server** | Alternative: the whole Compose stack on any VM over SSH ([AWS](docs/deploy-aws.md), [Oracle](docs/deploy-oracle.md)) |
 
 ## Repository layout
 
 ```
-src/main/java/com/settlewatch/   Spring Boot app (domain, repository, service, web)
+src/main/java/com/settlewatch/   Spring Boot app (domain, repository, service, web, ops)
 src/main/resources/db/migration/ Flyway schema + performance indexes
 perf/                            1M-row seeder, EXPLAIN ANALYZE benchmark, pgbench load test, results
-sre-bot/                         Python alert-to-ticket bot + tests
-docker/                          Prometheus rules, Alertmanager, Grafana provisioning
-docs/                            performance write-up, runbooks, AWS deployment
+sre-bot/                         Python alert-to-incident bot + tests
+tools/                           monitoring spec + generator, Grafana setup, incident drill, load generator
+monitoring/                      generated Grafana-managed alert rules
+docker/                          Prometheus rules, Alertmanager, Grafana provisioning, container entrypoint
+docs/                            measured results, performance, lessons learned, runbooks, deployment guides
 .github/workflows/               CI and deploy pipelines
 ```

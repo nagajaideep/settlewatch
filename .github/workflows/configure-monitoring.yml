@@ -1,0 +1,42 @@
+name: Configure Grafana Cloud
+
+# Pushes the dashboard, webhook contact point, notification route and alert rules to Grafana
+# (idempotent: safe to re-run after any change to tools/monitoring_spec.py).
+# Repository secrets:
+#   GRAFANA_URL        https://<your-stack>.grafana.net
+#   GRAFANA_TOKEN      service account token (role: Admin) from Grafana > Administration > Service accounts
+#   SRE_WEBHOOK_TOKEN  the same value you set on Render
+# Repository variable:
+#   APP_URL            https://settlewatch.onrender.com
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check settings
+        env:
+          GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
+          GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
+          WEBHOOK_TOKEN: ${{ secrets.SRE_WEBHOOK_TOKEN }}
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          missing=""
+          [ -n "$GRAFANA_URL" ] || missing="$missing GRAFANA_URL(secret)"
+          [ -n "$GRAFANA_TOKEN" ] || missing="$missing GRAFANA_TOKEN(secret)"
+          [ -n "$WEBHOOK_TOKEN" ] || missing="$missing SRE_WEBHOOK_TOKEN(secret)"
+          [ -n "$APP_URL" ] || missing="$missing APP_URL(variable)"
+          if [ -n "$missing" ]; then echo "::error::Missing:$missing"; exit 1; fi
+      - name: Configure Grafana
+        env:
+          GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
+          GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
+          WEBHOOK_TOKEN: ${{ secrets.SRE_WEBHOOK_TOKEN }}
+          WEBHOOK_URL: ${{ vars.APP_URL }}/ops/alerts
+        run: python3 tools/grafana_setup.py

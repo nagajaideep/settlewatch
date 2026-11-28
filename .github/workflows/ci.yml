@@ -39,6 +39,16 @@ jobs:
   python:
     name: SRE bot tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
     defaults:
       run:
         working-directory: sre-bot
@@ -57,14 +67,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Grafana dashboard JSON is generated from tools/build_dashboard.py
+      - name: Alert rules and dashboard are generated from tools/monitoring_spec.py
         run: |
-          python3 tools/build_dashboard.py
-          git diff --exit-code docker/grafana/dashboards/
+          python3 tools/build_monitoring.py
+          git diff --exit-code docker/grafana/dashboards/ docker/prometheus/alerts.yml monitoring/
       - name: Validate Prometheus config and alert rules
         run: |
           docker run --rm -v "$PWD/docker/prometheus:/etc/prometheus:ro" --entrypoint promtool \
             prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+      - name: Alert rules evaluate against an empty Prometheus without errors
+        run: |
+          docker run --rm -v "$PWD/docker/prometheus:/etc/prometheus:ro" --entrypoint promtool \
+            prom/prometheus:v3.5.0 check rules /etc/prometheus/alerts.yml
       - name: Validate Alertmanager config
         run: |
           docker run --rm -v "$PWD/docker/alertmanager:/etc/alertmanager:ro" --entrypoint amtool \

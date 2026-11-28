@@ -8,9 +8,9 @@
   "timezone": "browser",
   "schemaVersion": 39,
   "version": 1,
-  "refresh": "10s",
+  "refresh": "1m",
   "time": {
-    "from": "now-1h",
+    "from": "now-3h",
     "to": "now"
   },
   "panels": [
@@ -33,7 +33,7 @@
       "title": "Failed settlements (last 1h)",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
@@ -45,10 +45,10 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "sum(increase(settlewatch_settlements_total{outcome=\"failed\"}[1h]))",
+          "expr": "sum(increase(settlewatch_settlements_total{outcome=\"failed\"}[1h])) or vector(0)",
           "legendFormat": ""
         }
       ],
@@ -85,7 +85,7 @@
       "title": "Settlement fail rate (10m)",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 5,
@@ -97,7 +97,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
           "expr": "sum(increase(settlewatch_settlements_total{outcome=\"failed\"}[10m])) / clamp_min(sum(increase(settlewatch_settlements_total[10m])), 1)",
@@ -130,7 +130,8 @@
         },
         "overrides": []
       },
-      "options": {}
+      "options": {},
+      "description": "Failed / all settlement attempts over 10 minutes. Baseline is about 3%."
     },
     {
       "id": 4,
@@ -138,7 +139,7 @@
       "title": "API p95 latency (5m)",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 10,
@@ -150,7 +151,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
           "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{uri=~\"/api/.*\", uri!~\"/api/admin.*\"}[5m])))",
@@ -191,7 +192,7 @@
       "title": "DB pool in use",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 15,
@@ -203,7 +204,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
           "expr": "max(hikaricp_connections_active / hikaricp_connections_max)",
@@ -240,51 +241,30 @@
     },
     {
       "id": 6,
-      "type": "stat",
-      "title": "Firing alerts",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
+      "type": "alertlist",
+      "title": "Alerts",
       "gridPos": {
         "x": 19,
         "y": 1,
         "w": 5,
         "h": 4
       },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "refId": "A",
-          "expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)",
-          "legendFormat": ""
+      "options": {
+        "viewMode": "list",
+        "groupMode": "default",
+        "maxItems": 10,
+        "sortOrder": 1,
+        "dashboardAlerts": false,
+        "alertName": "",
+        "alertInstanceLabelFilter": "",
+        "stateFilter": {
+          "firing": true,
+          "pending": true,
+          "noData": false,
+          "normal": false,
+          "error": true
         }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {}
+      }
     },
     {
       "id": 7,
@@ -305,7 +285,7 @@
       "title": "Failed settlements per hour, by reason",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
@@ -317,7 +297,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
           "expr": "sum by (reason) (increase(settlewatch_settlements_total{outcome=\"failed\"}[1h]))",
@@ -352,10 +332,10 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Settlement throughput",
+      "title": "Settlement throughput (per minute)",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 12,
@@ -367,7 +347,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
           "expr": "sum by (outcome) (rate(settlewatch_settlements_total[5m])) * 60",
@@ -394,8 +374,7 @@
           "mode": "multi",
           "sort": "desc"
         }
-      },
-      "description": "Settlement attempts per minute"
+      }
     },
     {
       "id": 10,
@@ -403,7 +382,7 @@
       "title": "Due backlog (pending trades past settlement date)",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
@@ -415,10 +394,10 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "settlewatch_settlement_due_backlog",
+          "expr": "max(settlewatch_settlement_due_backlog)",
           "legendFormat": "backlog"
         }
       ],
@@ -450,7 +429,7 @@
       "title": "Settlement sweep duration",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 12,
@@ -462,7 +441,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
           "expr": "histogram_quantile(0.95, sum by (le) (rate(settlewatch_settlement_sweep_seconds_bucket[5m])))",
@@ -471,7 +450,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "B",
           "expr": "histogram_quantile(0.50, sum by (le) (rate(settlewatch_settlement_sweep_seconds_bucket[5m])))",
@@ -519,7 +498,7 @@
       "title": "API latency p95 by endpoint",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
@@ -531,7 +510,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
           "expr": "histogram_quantile(0.95, sum by (le, method, uri) (rate(http_server_requests_seconds_bucket{uri=~\"/api/.*\", uri!~\"/api/admin.*\"}[5m])))",
@@ -566,7 +545,7 @@
       "title": "API request rate by status",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 12,
@@ -578,7 +557,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
           "expr": "sum by (status) (rate(http_server_requests_seconds_count{uri=~\"/api/.*\", uri!~\"/api/admin.*\"}[5m]))",
@@ -626,7 +605,7 @@
       "title": "Hikari connection pool",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
@@ -638,7 +617,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
           "expr": "sum(hikaricp_connections_active)",
@@ -647,7 +626,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "B",
           "expr": "sum(hikaricp_connections_idle)",
@@ -656,7 +635,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "C",
           "expr": "sum(hikaricp_connections_pending)",
@@ -665,7 +644,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "D",
           "expr": "sum(hikaricp_connections_max)",
@@ -697,10 +676,10 @@
     {
       "id": 17,
       "type": "timeseries",
-      "title": "Connection acquire time p95",
+      "title": "Connection acquire time (max)",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 12,
@@ -712,11 +691,11 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(hikaricp_connections_acquire_seconds_bucket[5m]))) or max(hikaricp_connections_acquire_seconds_max)",
-          "legendFormat": "acquire"
+          "expr": "max(hikaricp_connections_acquire_seconds_max)",
+          "legendFormat": "acquire max"
         }
       ],
       "fieldConfig": {
@@ -760,7 +739,7 @@
       "title": "Heap used",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
@@ -772,7 +751,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
           "expr": "sum(jvm_memory_used_bytes{area=\"heap\"})",
@@ -781,7 +760,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "B",
           "expr": "sum(jvm_memory_max_bytes{area=\"heap\"})",
@@ -816,7 +795,7 @@
       "title": "GC pause time",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 12,
@@ -828,7 +807,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "refId": "A",
           "expr": "sum(rate(jvm_gc_pause_seconds_sum[5m]))",
@@ -858,19 +837,18 @@
       }
     }
   ],
-  "annotations": {
+  "templating": {
     "list": [
       {
-        "name": "Alerts",
-        "datasource": {
-          "type": "prometheus",
-          "uid": "prometheus"
-        },
-        "enable": true,
-        "iconColor": "red",
-        "expr": "ALERTS{alertstate=\"firing\"}",
-        "titleFormat": "{{alertname}}",
-        "step": "30s"
+        "name": "datasource",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0,
+        "refresh": 1,
+        "regex": "",
+        "options": []
       }
     ]
   }

@@ -1,89 +1,134 @@
-# Deploying for free, no credit card: Render + Neon
+# Free deployment, every feature live (no credit card)
 
-| Piece | Where | Free plan |
+| Piece | Service (free plan) | What runs there |
 |---|---|---|
-| Spring Boot app + ops console | [Render](https://render.com) web service | 512 MB RAM, no card, sleeps after 15 min idle |
-| PostgreSQL | [Neon](https://neon.com) | 1 GB storage per project, no card, no expiry |
-| Images | GitHub Container Registry (already built by CI) | free for public images |
+| App + SRE bot | **Render** web service (512 MB, 0.1 CPU) | Spring Boot app; the Python SRE bot runs in the same container (`EMBEDDED_SRE_BOT=true`) |
+| Database | **Neon** Postgres (1 GB, no expiry) | trades, incidents |
+| Monitoring | **Grafana Cloud** (10k series, 14-day retention) | hosted Prometheus scraping the app every minute, the dashboard, 6 alert rules, webhook to the bot |
+| CI/CD and drills | **GitHub Actions** | tests, images, deploy hook, Grafana setup, seed data, incident drills |
+| Tickets (optional) | **Jira Cloud** free | incidents mirrored as Jira issues |
 
-Render also offers free Postgres, but it is deleted after 30 days. Neon's free database doesn't expire,
-which is why it's used here.
+```
+Grafana Cloud ──scrape /actuator/prometheus every 60s (bearer token)──► Render: SettleWatch app ──► Neon Postgres
+      │ alert rule fires                                                   │ /ops/alerts (bearer token)
+      └──────────────── webhook ───────────────────────────────────────────► embedded SRE bot ──► incident (Neon) ──► /incidents page
+                                                                                                  └──► Jira (optional)
+```
 
-**Trade-off:** free hosting runs the core app (APIs, settlement engine, UI, `/actuator/prometheus`), but
-not Prometheus, Grafana or the SRE bot, which need a long-running server. Demo those locally with
-`docker compose up`, or use the screenshots in the README. Say exactly that in interviews: "the app is live
-on Render; the observability stack runs in Docker Compose".
+Why it fits the free limits (measured in a local rehearsal with the same limits, see [metrics.md](metrics.md)):
+- **One Render service** stays within the 750 free hours a month; the bot is embedded rather than a second
+  service that would sleep. App and bot together use about 290 MB of the 512 MB.
+- **Grafana Cloud's scrape every minute keeps Render awake,** so no uptime pinger is needed.
+- **Neon compute is used only when there is work.** The settlement engine drops to one sweep every 15 minutes
+  after 10 idle minutes, the pool keeps no idle connections, and health checks don't touch the database.
+- **About 350 active series**, roughly 3.5% of Grafana Cloud's free quota.
+
+Already done if you followed the earlier guide: Neon project, Render service from
+`ghcr.io/nagajaideep/settlewatch:latest`, `DB_URL`/`DB_USER`/`DB_PASSWORD`/`DB_POOL_SIZE`/`JAVA_OPTS`, seed data.
 
 ---
 
-## 1. Database: Neon (5 minutes)
+## 1. Make three random tokens
 
-1. Sign up at <https://neon.com> with your GitHub account.
-2. Create a project: name `settlewatch`, Postgres 16, region close to Render's (e.g. *AWS US East (Ohio)*
-   if you'll pick Render Ohio, or *AWS Europe (Frankfurt)* for Render Frankfurt).
-3. On the dashboard click **Connect**, and **turn OFF "Connection pooling"**. Flyway's migration lock
-   needs a direct connection. You'll see a URL like:
+They protect the fault-injection endpoints, the metrics endpoint and the alert webhook. Any 32+ random
+characters work. On Windows PowerShell, run this three times:
 
-   ```
-   postgresql://neondb_owner:AbC123xyz@ep-cool-name-123456.us-east-2.aws.neon.tech/neondb?sslmode=require
-   ```
+```powershell
+-join ((48..57) + (97..122) | Get-Random -Count 32 | ForEach-Object {[char]$_})
+```
 
-   Split it into the three values Render needs:
+Write them down as `ADMIN_TOKEN`, `METRICS_TOKEN` and `SRE_WEBHOOK_TOKEN`.
 
-   | Variable | Value from the example |
-   |---|---|
-   | `DB_URL` | `jdbc:postgresql://ep-cool-name-123456.us-east-2.aws.neon.tech/neondb?sslmode=require` |
-   | `DB_USER` | `neondb_owner` |
-   | `DB_PASSWORD` | `AbC123xyz` |
+## 2. Create a Grafana Cloud stack (5 min)
 
-   (`DB_URL` is the part after `@`, prefixed with `jdbc:postgresql://`.)
+1. Sign up at <https://grafana.com/auth/sign-up/create-user> (free, no card), choose a stack name such as
+   `settlewatch` and a region close to Render's (e.g. Singapore). Your Grafana URL becomes
+   `https://settlewatch.grafana.net`.
+2. In the Grafana Cloud portal (<https://grafana.com/orgs>), open your stack → **Prometheus → Details**.
+   Note the **URL** (like `https://prometheus-prod-XX-prod-ap-southeast-1.grafana.net`) and the
+   **Username / Instance ID** (a number).
+3. On the same page, **Generate now** a password/token with *metrics:read*. Copy it.
 
-## 2. Make the image public
+## 3. Add the new environment variables on Render
 
-GitHub → your profile → **Packages** → `settlewatch` → *Package settings* → *Change visibility* → **Public**.
+Render → your service → **Environment** → add:
 
-## 3. App: Render (5 minutes)
+| Key | Value |
+|---|---|
+| `EMBEDDED_SRE_BOT` | `true` |
+| `ADMIN_TOKEN` | token from step 1 |
+| `METRICS_TOKEN` | token from step 1 |
+| `SRE_WEBHOOK_TOKEN` | token from step 1 |
+| `PROMETHEUS_URL` | the Prometheus URL from step 2 **plus `/api/prom`** |
+| `PROMETHEUS_USER` | the instance ID from step 2 |
+| `PROMETHEUS_PASSWORD` | the token from step 2 |
+| `APP_PUBLIC_URL` | `https://settlewatch.onrender.com` |
+| `GRAFANA_URL` | `https://<your-stack>.grafana.net` |
 
-1. Sign up at <https://render.com> with GitHub. No card is needed for the free instance type.
-2. **New → Web Service → Existing Image**, image URL: `ghcr.io/nagajaideep/settlewatch:latest`
-3. Name `settlewatch`, pick a region, Instance type **Free**.
-4. **Environment variables:**
+Then **Settings → Health Check Path** → change it to `/actuator/health/liveness`. Liveness doesn't query the
+database, so Neon can sleep. Click **Save, rebuild, and deploy** and wait about 2 minutes.
 
-   | Key | Value |
-   |---|---|
-   | `DB_URL` | from step 1 |
-   | `DB_USER` | from step 1 |
-   | `DB_PASSWORD` | from step 1 |
-   | `DB_POOL_SIZE` | `5` |
-   | `JAVA_OPTS` | `-Xmx256m -XX:MaxMetaspaceSize=128m -Xss512k -XX:+UseSerialGC -XX:TieredStopAtLevel=1` |
+Check: `https://settlewatch.onrender.com/incidents` loads (empty), and
+`https://settlewatch.onrender.com/actuator/prometheus` now answers **401**, because it's protected.
 
-   The `JAVA_OPTS` keep the JVM inside 512 MB. They were tested under a 512 MB / 0.1 CPU limit:
-   ~230 MB used.
-5. **Advanced → Health Check Path:** `/actuator/health`
-6. Create. The first start takes **about 2 minutes** (Render's free CPU is small) while Flyway creates the
-   schema. Your URL is `https://settlewatch-xxxx.onrender.com`.
+## 4. Point Grafana Cloud at the app (3 min)
 
-## 4. Load demo data
+In your Grafana (`https://<stack>.grafana.net`): **Connections → Add new connection → Metrics Endpoint**
+→ **Add new scrape job**:
 
-Repo → **Settings → Secrets and variables → Actions → New repository secret**:
-`SEED_DATABASE_URL` = the full Neon URL from step 1 (the `postgresql://...` one).
+| Field | Value |
+|---|---|
+| Scrape job name | `settlewatch` |
+| Scrape job URL | `https://settlewatch.onrender.com/actuator/prometheus` |
+| Scrape interval | Every minute |
+| Type of authentication | Bearer |
+| Bearer token | your `METRICS_TOKEN` |
 
-Then **Actions → Seed database → Run workflow** (default 500,000 trades, about 200 MB, comfortably inside
-Neon's 1 GB). No local tools are needed.
+**Test connection → Save scrape job → Install.** Within a couple of minutes,
+**Explore → Prometheus** shows `settlewatch_settlements_total`.
 
-## 5. Auto-deploy on every push (optional, but it's real CD)
+## 5. Give GitHub access to Grafana (3 min)
 
-Render → your service → **Settings → Deploy Hook** → copy the URL. Add it as the repository secret
-`RENDER_DEPLOY_HOOK_URL`. From then on, every push to `main` runs tests, builds the image, pushes it to
-GHCR and tells Render to redeploy.
+1. Grafana → **Administration → Users and access → Service accounts → Add service account**: name
+   `settlewatch-setup`, role **Admin** → **Add service account token** → copy it.
+2. GitHub repo → **Settings → Secrets and variables → Actions**:
+   - **Secrets** tab, **New repository secret** for each:
+     `GRAFANA_URL` (`https://<stack>.grafana.net`), `GRAFANA_TOKEN` (the service-account token),
+     `SRE_WEBHOOK_TOKEN`, `ADMIN_TOKEN` (same values as on Render).
+   - **Variables** tab, **New repository variable**: `APP_URL` = `https://settlewatch.onrender.com`.
+3. **Actions → Configure Grafana Cloud → Run workflow.** This creates the folder, dashboard, webhook,
+   notification route and 6 alert rules. Re-run it whenever the alert spec changes.
 
-## Things to know
+Open `https://<stack>.grafana.net/d/settlewatch-main`, the live dashboard.
 
-- **Sleeps when idle.** After 15 minutes without traffic the service sleeps. The next visit wakes it in
-  about 1–2 minutes. Open the link yourself a few minutes before an interview.
-- **Chaos endpoints are public** on the demo. That's fine for a portfolio, but production would put
-  `/api/admin/**` behind authentication.
-- Render free gives 750 instance-hours per month, enough for one service running all month.
-- Students: **Azure for Students** gives $100 credit with no card (verify with your college email). A small
-  Ubuntu VM there can run the *full* stack with Grafana and the SRE bot, using `docs/deploy-oracle.md`
-  from step 3 onwards and the **Deploy to server** workflow.
+## 6. Run an incident drill
+
+**Actions → Incident drill → Run workflow → `failure-spike`.** In about 5–10 minutes the run summary shows
+how long detection took, whether the bot's diagnosis named the injected fault, and the recovery time.
+The incident appears at `https://settlewatch.onrender.com/incidents` and the dashboard turns red.
+Try `latency` and `db-pool` too.
+
+## 7. Optional: real Jira tickets
+
+1. Create a free Jira site at <https://www.atlassian.com/software/jira/free> with a project whose key is
+   e.g. `OPS`.
+2. Make an API token at <https://id.atlassian.com/manage-profile/security/api-tokens>.
+3. Add to Render: `JIRA_BASE_URL` (`https://<site>.atlassian.net`), `JIRA_EMAIL`, `JIRA_API_TOKEN`,
+   `JIRA_PROJECT_KEY` (`OPS`). New incidents are then mirrored to Jira and linked from the incident page.
+
+## Optional: automatic redeploy
+
+Render → Settings → **Deploy Hook** → copy → GitHub secret `RENDER_DEPLOY_HOOK_URL`. Every push to `main`
+is then tested, built, pushed to GHCR and redeployed.
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Grafana "Test connection" fails with 401 | Bearer token in Grafana ≠ `METRICS_TOKEN` on Render |
+| Drill says "Fault injection failed (401)" | GitHub `ADMIN_TOKEN` ≠ Render `ADMIN_TOKEN` |
+| Alert fires in Grafana but no incident appears | Grafana → Alerting → Contact points → *SettleWatch SRE bot* → Test. A 401 means `SRE_WEBHOOK_TOKEN` differs; check Render logs for "SRE bot" lines |
+| Incident has "Prometheus query failed" under data gaps | `PROMETHEUS_URL` must end in `/api/prom`; user is the numeric instance ID |
+| Render restarts during heavy drills | Memory limit hit: keep `JAVA_OPTS` as given and `DB_POOL_SIZE=5` |

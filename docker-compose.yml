@@ -34,6 +34,8 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/settlewatch
       DB_USER: settlewatch
       DB_PASSWORD: settlewatch
+      # The bot runs as its own container here; on Render it is embedded (EMBEDDED_SRE_BOT=true)
+      SRE_BOT_URL: http://sre-bot:8000
     ports: ["8080:8080"]
     volumes:
       - applogs:/app/logs
@@ -106,7 +108,9 @@ services:
       DATABASE_URL: postgresql://settlewatch:settlewatch@postgres:5432/settlewatch
       APP_LOG_FILE: /app/logs/settlewatch.log
       GRAFANA_URL: http://localhost:3000
-      # Leave JIRA_* unset for dry-run mode: tickets are written to /data/tickets, browse http://localhost:8000/tickets
+      APP_PUBLIC_URL: http://localhost:8080
+      INCIDENT_STORE: postgres
+      # Incidents are stored in Postgres and shown at http://localhost:8080/incidents. Set JIRA_* to mirror them to Jira.
       JIRA_BASE_URL: ${JIRA_BASE_URL:-}
       JIRA_EMAIL: ${JIRA_EMAIL:-}
       JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
@@ -114,10 +118,8 @@ services:
       JIRA_ISSUE_TYPE: ${JIRA_ISSUE_TYPE:-Task}
     volumes:
       - applogs:/app/logs:ro
-      - tickets:/data/tickets
     ports: ["8000:8000"]
 
 volumes:
   pgdata:
   applogs:
-  tickets:

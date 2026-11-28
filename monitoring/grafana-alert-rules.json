@@ -1,0 +1,362 @@
+[
+  {
+    "uid": "sw-settlement-failure-spike",
+    "title": "SettlementFailureSpike",
+    "condition": "C",
+    "for": "2m",
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "labels": {
+      "severity": "critical",
+      "service": "settlement-engine",
+      "app": "settlewatch",
+      "alertname": "SettlementFailureSpike"
+    },
+    "annotations": {
+      "summary": "Settlement fail rate above 10% over the last 10 minutes",
+      "description": "{{ humanizePercentage $values.A.Value }} of settlement attempts failed in the last 10m (baseline ~3%).",
+      "runbook": "docs/runbooks.md#settlementfailurespike"
+    },
+    "data": [
+      {
+        "refId": "A",
+        "datasourceUid": "${PROMETHEUS_DATASOURCE_UID}",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "model": {
+          "refId": "A",
+          "expr": "(sum(increase(settlewatch_settlements_total{outcome=\"failed\"}[10m])) / clamp_min(sum(increase(settlewatch_settlements_total[10m])), 1)) > 0.10 and sum(increase(settlewatch_settlements_total[10m])) > 20",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "datasourceUid": "__expr__",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "model": {
+          "refId": "C",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "uid": "sw-high-api-latency",
+    "title": "HighApiLatency",
+    "condition": "C",
+    "for": "2m",
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "labels": {
+      "severity": "warning",
+      "service": "trade-api",
+      "app": "settlewatch",
+      "alertname": "HighApiLatency"
+    },
+    "annotations": {
+      "summary": "Trade API p95 latency above 500ms",
+      "description": "p95 latency is {{ humanizeDuration $values.A.Value }} over the last 5 minutes.",
+      "runbook": "docs/runbooks.md#highapilatency"
+    },
+    "data": [
+      {
+        "refId": "A",
+        "datasourceUid": "${PROMETHEUS_DATASOURCE_UID}",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "model": {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{uri=~\"/api/.*\", uri!~\"/api/admin.*\"}[5m]))) > 0.5",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "datasourceUid": "__expr__",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "model": {
+          "refId": "C",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "uid": "sw-db-pool-saturated",
+    "title": "DbConnectionPoolSaturated",
+    "condition": "C",
+    "for": "1m",
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "labels": {
+      "severity": "critical",
+      "service": "database",
+      "app": "settlewatch",
+      "alertname": "DbConnectionPoolSaturated"
+    },
+    "annotations": {
+      "summary": "Database connection pool is nearly exhausted",
+      "description": "Pool utilisation or waiting threads indicate saturation (value {{ humanize $values.A.Value }}).",
+      "runbook": "docs/runbooks.md#dbconnectionpoolsaturated"
+    },
+    "data": [
+      {
+        "refId": "A",
+        "datasourceUid": "${PROMETHEUS_DATASOURCE_UID}",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "model": {
+          "refId": "A",
+          "expr": "max(hikaricp_connections_active / hikaricp_connections_max) >= 0.8 or max(hikaricp_connections_pending) > 0",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "datasourceUid": "__expr__",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "model": {
+          "refId": "C",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "uid": "sw-settlement-backlog",
+    "title": "SettlementBacklogGrowing",
+    "condition": "C",
+    "for": "10m",
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "labels": {
+      "severity": "warning",
+      "service": "settlement-engine",
+      "app": "settlewatch",
+      "alertname": "SettlementBacklogGrowing"
+    },
+    "annotations": {
+      "summary": "More than 5000 due trades are waiting to settle",
+      "description": "Backlog is {{ humanize $values.A.Value }} trades; the settlement engine is not keeping up.",
+      "runbook": "docs/runbooks.md#settlementbackloggrowing"
+    },
+    "data": [
+      {
+        "refId": "A",
+        "datasourceUid": "${PROMETHEUS_DATASOURCE_UID}",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "model": {
+          "refId": "A",
+          "expr": "max(settlewatch_settlement_due_backlog) > 5000",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "datasourceUid": "__expr__",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "model": {
+          "refId": "C",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "uid": "sw-api-error-rate",
+    "title": "ApiErrorRateHigh",
+    "condition": "C",
+    "for": "2m",
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "labels": {
+      "severity": "critical",
+      "service": "trade-api",
+      "app": "settlewatch",
+      "alertname": "ApiErrorRateHigh"
+    },
+    "annotations": {
+      "summary": "More than 5% of API requests are failing with 5xx",
+      "description": "{{ humanizePercentage $values.A.Value }} of API requests returned 5xx over 5 minutes.",
+      "runbook": "docs/runbooks.md#apierrorratehigh"
+    },
+    "data": [
+      {
+        "refId": "A",
+        "datasourceUid": "${PROMETHEUS_DATASOURCE_UID}",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "model": {
+          "refId": "A",
+          "expr": "sum(rate(http_server_requests_seconds_count{uri=~\"/api/.*\", uri!~\"/api/admin.*\", status=~\"5..\"}[5m])) / clamp_min(sum(rate(http_server_requests_seconds_count{uri=~\"/api/.*\", uri!~\"/api/admin.*\"}[5m])), 0.001) > 0.05",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "datasourceUid": "__expr__",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "model": {
+          "refId": "C",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "uid": "sw-app-down",
+    "title": "SettleWatchDown",
+    "condition": "C",
+    "for": "1m",
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "labels": {
+      "severity": "critical",
+      "service": "trade-api",
+      "app": "settlewatch",
+      "alertname": "SettleWatchDown"
+    },
+    "annotations": {
+      "summary": "SettleWatch has stopped reporting metrics",
+      "description": "No samples from the application for 3 minutes: it is down, hung or unreachable.",
+      "runbook": "docs/runbooks.md#settlewatchdown"
+    },
+    "data": [
+      {
+        "refId": "A",
+        "datasourceUid": "${PROMETHEUS_DATASOURCE_UID}",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "model": {
+          "refId": "A",
+          "expr": "absent_over_time(process_uptime_seconds{application=\"settlewatch\"}[3m])",
+          "instant": true,
+          "range": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200
+        }
+      },
+      {
+        "refId": "C",
+        "datasourceUid": "__expr__",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "model": {
+          "refId": "C",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

@@ -1,7 +1,10 @@
 target/
 logs/
 .git/
-sre-bot/
 perf/results/
 docs/
 *.md
+sre-bot/tests/
+sre-bot/tickets/
+sre-bot/.pytest_cache/
+**/__pycache__/

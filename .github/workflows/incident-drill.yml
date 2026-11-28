@@ -1,0 +1,45 @@
+name: Incident drill
+
+# Injects a fault into the live app, waits for monitoring to raise an incident through the whole
+# pipeline (metrics -> Grafana alert -> webhook -> SRE bot -> incident), checks the diagnosis,
+# removes the fault and waits for resolution. Results appear in the run summary.
+# Needs: repository variable APP_URL, repository secret ADMIN_TOKEN (same value as on Render).
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Fault to inject
+        type: choice
+        options: [failure-spike, latency, db-pool]
+        default: failure-spike
+
+permissions:
+  contents: read
+
+concurrency:
+  group: incident-drill
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run drill
+        env:
+          BASE_URL: ${{ vars.APP_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$ADMIN_TOKEN" ]; then
+            echo "::error::Set the APP_URL repository variable and the ADMIN_TOKEN secret"; exit 1
+          fi
+          python3 tools/drill.py "${{ inputs.scenario }}"
+      - name: Always reset injected faults
+        if: always()
+        env:
+          BASE_URL: ${{ vars.APP_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: |
+          curl -fsS -X POST -H "X-Admin-Token: $ADMIN_TOKEN" "$BASE_URL/api/admin/chaos/reset" || true

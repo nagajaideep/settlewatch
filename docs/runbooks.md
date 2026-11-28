@@ -37,7 +37,7 @@ They can incur CSDR penalties and need client communication before the market cu
 
 ## DbConnectionPoolSaturated
 
-**Fires when** Hikari active/max is above 80%, or any thread is waiting for a connection, for 1 minute.
+**Fires when** Hikari active/max is at least 80%, or any thread is waiting for a connection, for 1 minute.
 
 1. 🤖 List queries running for 5 seconds or more (`pg_stat_activity`) and session counts by state.
 2. Find the caller of the long-running statements. Cancel with `SELECT pg_cancel_backend(<pid>)`, and use
@@ -66,7 +66,7 @@ They can incur CSDR penalties and need client communication before the market cu
 
 ## SettleWatchDown
 
-**Fires when** Prometheus can't scrape `/actuator/prometheus` for 1 minute.
+**Fires when** no samples of the app's own `process_uptime_seconds` metric have arrived for 3 minutes (works with any scraper: local Prometheus or Grafana Cloud).
 
 1. `docker compose ps app` and `docker compose logs --tail=200 app`.
 2. Common causes: OOM (`ExitOnOutOfMemoryError` is set, so the container restarts), a failed Flyway
@@ -84,7 +84,7 @@ curl -XPOST 'localhost:8080/api/admin/chaos/failure-rate?rate=0.5'
 # Slow API (fires HighApiLatency)
 curl -XPOST 'localhost:8080/api/admin/chaos/latency?ms=800'
 
-# Pool exhaustion: hold 9 of 10 connections for 3 minutes (fires DbConnectionPoolSaturated)
+# Pool exhaustion: hold 9 of 10 connections for 3 minutes (fires DbConnectionPoolSaturated; use 4 on Render's pool of 5)
 curl -XPOST 'localhost:8080/api/admin/chaos/hog-connections?connections=9&seconds=180'
 
 # Real performance regression: drop an index and watch the bot name it as the cause
@@ -94,4 +94,8 @@ docker compose exec postgres psql -U settlewatch -c 'DROP INDEX idx_trades_clien
 curl -XPOST localhost:8080/api/admin/chaos/reset
 ```
 
-Tickets: `http://localhost:8000/tickets` (dry-run mode) or your Jira project.
+Incidents: `http://localhost:8080/incidents` (and your Jira project, if configured).
+
+Automated version: `python3 tools/drill.py failure-spike|latency|db-pool`, or the **Incident drill**
+GitHub Actions workflow against the live deployment. Both report time to detect, whether the diagnosis
+named the fault, and time to recover.

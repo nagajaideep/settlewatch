@@ -49,9 +49,10 @@ Format follows ITIL problem management: symptom → root cause → resolution �
 
 | | |
 |---|---|
-| **Symptom** | During a game day (index dropped on purpose), the SRE bot's ticket listed `SELECT status, COUNT(*) … GROUP BY status` at **74 ms**, a full scan behind the dashboard summary. |
+| **Symptom** | During a game day (index dropped on purpose), the SRE bot's ticket listed `SELECT status, COUNT(*) … GROUP BY status` at **74 ms**, a full scan behind the dashboard summary. On the free tier's 0.1 CPU the endpoint's p95 is about **300 ms**. |
 | **Root cause** | Counting all rows can't use a selective index; it grows linearly with the table. |
-| **Status** | Logged as a known problem with options (short cache, counter table, materialized view). Not client-facing at 1M rows; would matter at 10M. |
+| **Mitigation** | A 10-second in-memory cache, so many dashboard viewers cause at most one scan per 10 s. It does **not** make a single cold request faster. My first measurement suggested 501 → 103 ms, but a re-test showed that was a lucky sample, so I don't claim it. |
+| **Proper fix (next)** | A `trade_status_counts` table updated in the same transaction as each status change, so the summary becomes O(1). |
 | **Takeaway** | The diagnosis tooling paid for itself on its first real run. |
 
 ## 6. Hosting with no international credit card
@@ -95,6 +96,30 @@ Format follows ITIL problem management: symptom → root cause → resolution �
 | **Prevention** | Secrets live only in Render environment variables and GitHub encrypted secrets. Nothing secret is committed (`.env` is git-ignored), workflows mask secret values in logs, and the app reads every credential from the environment. |
 | **Next step** | Use a dedicated least-privilege database role for the app instead of the owner role. |
 
+## 11. Free hosting can't run five services, so the architecture changed
+
+| | |
+|---|---|
+| **Constraint** | Render's free tier gives 750 instance-hours a month: enough for **one** always-on service. Prometheus, Alertmanager, Grafana and the bot can't each get a container, and a second free service would sleep and miss alerts. |
+| **Design** | Moved metrics storage, dashboards and alert evaluation to **Grafana Cloud's free tier**, which scrapes the app over HTTPS. The **SRE bot runs inside the app's container** on a private port. The app relays authenticated webhooks from `/ops/alerts` to it, and a supervisor loop restarts the bot if it crashes. Incidents moved from files to **Postgres**, because the free container's disk is wiped on every deploy. |
+| **Verified** | Rehearsed locally with the same 512 MB / 0.1 CPU limits, a 60-second bearer-token scrape and Grafana-managed alert rules provisioned by the same script. App and bot together used about **290 MB**, and all three drill scenarios produced diagnosed incidents. |
+| **Bonus** | Grafana Cloud's scrape every minute keeps the free Render service awake, so no separate uptime pinger is needed. |
+
+## 12. A 10-second background job would exhaust the free database
+
+| | |
+|---|---|
+| **Risk** | Neon's free plan includes 100 compute-hours a month and suspends compute after 5 idle minutes. The settlement sweep queried the database every 10 seconds and Hikari held idle connections open, so compute would never suspend. At 0.25 CU that's about 180 CU-hours a month, which runs out in roughly 17 days. |
+| **Fix** | Quiet mode: after 10 minutes without bookings or settlements, the engine sweeps every 15 minutes instead of every 10 seconds, and wakes instantly on the next booking. The pool keeps zero idle connections, and the health check uses `/actuator/health/liveness`, which doesn't touch the database. |
+| **Lesson** | On serverless and free tiers, background polling is the hidden cost, not user traffic. |
+
+## 13. Public demo, private controls
+
+| | |
+|---|---|
+| **Risk** | A public URL exposed fault injection (anyone could start an outage), the full metrics endpoint, and an incident webhook anyone could spam. |
+| **Fix** | Three independent shared-secret tokens: `X-Admin-Token` for mutating `/api/admin/**`, a bearer token for `/actuator/prometheus` (configured in Grafana Cloud's scrape job) and another for `/ops/alerts` (configured on Grafana's contact point). Checks use constant-time comparison, read-only endpoints stay open for the demo, and integration tests assert the 401s. |
+
 ---
 
 ## What I'd tell an interviewer
@@ -103,3 +128,5 @@ Format follows ITIL problem management: symptom → root cause → resolution �
 - **Green isn't always green.** A skipped test and a "processed=1" log line both hid failures.
 - **Measure before and after.** Indexes, memory limits and cold starts were all measured, not assumed.
 - **Treat secrets like production, even in a side project.** Rotate on exposure, then fix the process.
+- **Design for the constraints you actually have.** The free tier shaped the architecture (one container,
+  hosted monitoring, quiet mode), and each choice was rehearsed and measured before deploying.
