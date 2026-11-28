@@ -29,13 +29,15 @@ def create_app(cfg: Config | None = None, collector: Collector | None = None,
 
     def handle(alert: dict) -> dict:
         name = alert.get("labels", {}).get("alertname", "UnknownAlert")
+        if name == "TestAlert":  # Grafana's "Test" button on a contact point
+            return {"alert": name, "action": "test-received"}
         label = incident_label(alert)
         status = alert.get("status", "firing")
         with lock:
             existing = ticketer.find_open(label)
             if status == "resolved":
                 if existing:
-                    ticketer.comment(existing, f"Alert {name} resolved at {alert.get('endsAt', now_iso())}. "
+                    ticketer.resolve(existing, f"Alert {name} resolved at {alert.get('endsAt', now_iso())}. "
                                                "Monitoring shows recovery; confirm root cause and close.")
                     return {"alert": name, "action": "commented-resolved", "ticket": existing.key}
                 return {"alert": name, "action": "ignored-resolved-no-ticket"}

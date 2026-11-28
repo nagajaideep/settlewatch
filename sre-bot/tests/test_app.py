@@ -26,7 +26,7 @@ def alert(status="firing", fp="abc123"):
 
 
 def client(tmp_path):
-    cfg = Config(tickets_dir=str(tmp_path))
+    cfg = Config(tickets_dir=str(tmp_path), incident_store="files")
     return create_app(cfg, collector=StubCollector()).test_client()
 
 
@@ -62,7 +62,7 @@ def test_ticket_endpoints(tmp_path):
 @responses.activate
 def test_jira_backend_searches_then_creates():
     cfg = Config(jira_base_url="https://example.atlassian.net", jira_email="bot@example.com",
-                 jira_api_token="t", jira_project_key="OPS")
+                 jira_api_token="t", jira_project_key="OPS", incident_store="jira")
     responses.get("https://example.atlassian.net/rest/api/3/search/jql", json={"issues": []})
     responses.post("https://example.atlassian.net/rest/api/3/issue", json={"key": "OPS-77"})
 
@@ -84,3 +84,16 @@ def test_adf_tables_render():
     doc = render_adf(d, {"labels": {}}, Config())
     table = next(n for n in doc["content"] if n["type"] == "table")
     assert len(table["content"]) == 2
+
+
+def test_grafana_test_notification_is_not_an_incident(tmp_path):
+    c = client(tmp_path)
+    test = {"status": "firing", "labels": {"alertname": "TestAlert", "instance": "Grafana"}, "annotations": {}}
+    assert c.post("/alerts", json={"alerts": [test]}).get_json()["results"][0]["action"] == "test-received"
+    assert c.get("/tickets").get_json() == []
+
+
+def test_detection_source_follows_the_alerting_system():
+    from sre_bot.tickets import detection_source
+    assert detection_source({"labels": {"grafana_folder": "SettleWatch"}}).startswith("Grafana")
+    assert detection_source({"generatorURL": "http://prometheus:9090/graph"}).startswith("Prometheus")

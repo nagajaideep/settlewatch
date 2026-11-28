@@ -42,7 +42,8 @@ class Collector:
     # ---------- Prometheus ----------
     def prom(self, expr: str) -> Result:
         try:
-            r = requests.get(f"{self.cfg.prometheus_url}/api/v1/query", params={"query": expr}, timeout=5)
+            r = requests.get(f"{self.cfg.prometheus_url}/api/v1/query", params={"query": expr},
+                             auth=self.cfg.prometheus_auth, timeout=10)
             r.raise_for_status()
             data = r.json()["data"]["result"]
             return Result([(s["metric"], float(s["value"][1])) for s in data])
@@ -82,7 +83,7 @@ class Collector:
     def _query(self, sql: str, params: tuple = ()) -> Result:
         try:
             import psycopg
-            with psycopg.connect(self.cfg.database_url, connect_timeout=5) as conn:
+            with psycopg.connect(self.cfg.database_conninfo, connect_timeout=10) as conn:
                 conn.execute("SET statement_timeout = '10s'")
                 cur = conn.execute(sql, params)
                 cols = [c.name for c in cur.description]
