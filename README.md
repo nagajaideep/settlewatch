@@ -17,6 +17,7 @@ Python SRE bot. The bot turns an alert into a diagnosed, ITIL-prioritised Jira t
 | **Self-diagnosis** | Drop a production index and the bot's latency diagnosis names *that index* as the root cause and gives the fix command. |
 | **Incident automation** | Prometheus alert → Alertmanager → Python bot → Jira ticket with probable cause, evidence, sample trades, slow queries, log lines and runbook link. Repeat alerts are de-duplicated, and a resolved alert adds a comment to its ticket. |
 | **Fault injection** | Chaos endpoints rehearse three incident types (fail spike, API latency, DB pool exhaustion). The bot recognises drills and marks those tickets `[DRILL]`. |
+| **Lessons learned** | 10 real build and deploy problems, each with root cause, fix and prevention, including a credential rotation. [See below](#what-broke-and-how-i-fixed-it). |
 | **Delivery** | GitHub Actions: Java unit and Testcontainers tests, Python tests, promtool/amtool config validation, multi-arch Docker images to GHCR, auto-deploy to Render (free) or one-click SSH deploy to a VM. |
 
 ## Architecture
@@ -156,6 +157,24 @@ These are measured with `EXPLAIN (ANALYZE, BUFFERS)` on 1M rows. Reproduce them 
 The write-up covers why each index has its shape, the partial index that is 160 kB instead of 30 MB, and a
 covering index that was **benchmarked and removed** because the planner never used it: [docs/performance.md](docs/performance.md).
 
+## What broke and how I fixed it
+
+Real problems hit while building and deploying this, kept as a blameless problem log.
+Full write-up with root causes: **[docs/lessons-learned.md](docs/lessons-learned.md)**.
+
+| # | Problem | Root cause | Fix |
+|---|---|---|---|
+| 1 | Settlement engine logged "settled" but nothing was saved | Self-call bypassed Spring's `@Transactional` proxy | Moved scheduling to its own bean; integration test now asserts DB state |
+| 2 | App crashed only inside Docker | Slim JRE lacked the `jdk.random` module | Used `java.util.Random`; CI builds and tests the image, not just the jar |
+| 3 | "BUILD SUCCESS" while the integration test was skipped | Testcontainers too old for Docker Engine 29's API | Upgraded to 1.21.4; 22/22 tests run, 0 skipped |
+| 4 | New index used 44 MB and was never chosen by the planner | Too few rows per client for an index-only scan to win | Removed it; every index must prove a plan change in `EXPLAIN ANALYZE` |
+| 5 | SRE bot's first ticket exposed a 74 ms full-scan query | `COUNT(*) GROUP BY status` scans the whole table | Logged as a known problem with fix options |
+| 6 | No international credit card for Oracle/AWS free tiers | Domestic RuPay card | Card-free split: Render (app) + Neon (Postgres); monitoring demoed via Compose |
+| 7 | Free host has 512 MB RAM / 0.1 CPU | JVM defaults would exceed it | Reproduced limits locally, tuned JVM flags: **~230 MB used** |
+| 8 | Flyway migration lock fails on Neon's default URL | PgBouncer transaction pooling | Direct endpoint; converted libpq URL to JDBC format |
+| 9 | Seed pipeline failed with a misleading socket error | Secret missing, so empty URL, so `psql` fell back to a local socket | Workflow validates and masks the secret and fails fast with a clear message |
+| 10 | Database password exposed in plain text while debugging | Human error during setup | **Rotated** in Neon, updated Render env + GitHub secret, verified health; secrets only in secret stores |
+
 ## Development
 
 ```bash
@@ -183,8 +202,9 @@ publishes multi-arch (amd64 + arm64) images `ghcr.io/<owner>/settlewatch` and `s
 The **Deploy to server** workflow is manual: it pulls a chosen image tag onto a VM over SSH and
 smoke-tests `/actuator/health`. Rolling back means redeploying an older commit SHA.
 
-- **Free, no credit card:** app on Render + Postgres on Neon, see [docs/deploy-free.md](docs/deploy-free.md).
-  Pushes to `main` redeploy automatically.
+- **Live setup (free, no credit card):** app on Render + Postgres on Neon, see [docs/deploy-free.md](docs/deploy-free.md).
+  Every push to `main` is tested, built into an image and redeployed automatically. An UptimeRobot ping keeps
+  it awake and alerts on downtime. Demo data is loaded by a GitHub Actions seed workflow.
 - **Full stack on one VM** (Prometheus, Grafana, SRE bot): AWS EC2 on new-account free credits, see [docs/deploy-aws.md](docs/deploy-aws.md),
   or Oracle Cloud Always Free, see [docs/deploy-oracle.md](docs/deploy-oracle.md)
 
