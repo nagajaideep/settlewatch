@@ -21,20 +21,39 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Read the database URL secret
+        env:
+          SEED_URL: ${{ secrets.SEED_DATABASE_URL }}
+          FALLBACK_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          url="${SEED_URL:-$FALLBACK_URL}"
+          # tolerate a pasted "DATABASE_URL=" prefix and surrounding quotes
+          url="${url#DATABASE_URL=}"; url="${url#SEED_DATABASE_URL=}"
+          url="${url%\"}"; url="${url#\"}"; url="${url%\'}"; url="${url#\'}"
+          url="$(echo "$url" | tr -d '[:space:]')"
+          if [ -z "$url" ]; then
+            echo "::error::No database URL found. Add a repository secret named SEED_DATABASE_URL (Settings > Secrets and variables > Actions) whose value starts with postgresql://"
+            exit 1
+          fi
+          case "$url" in
+            postgresql://*|postgres://*) ;;
+            *) echo "::error::The secret must start with postgresql:// (got something else)"; exit 1 ;;
+          esac
+          echo "::add-mask::$url"
+          echo "DATABASE_URL=$url" >> "$GITHUB_ENV"
       - name: Install psql
         run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Check connection
+        run: psql "$DATABASE_URL" -Atc "select 'connected to ' || current_database()"
       - name: Wait for the trades table
-        env:
-          DATABASE_URL: ${{ secrets.SEED_DATABASE_URL }}
         run: |
           for i in $(seq 1 30); do
             if psql "$DATABASE_URL" -Atc "select 1 from information_schema.tables where table_name = 'trades'" | grep -q 1; then
               exit 0
             fi
-            echo "trades table not found yet; start the app first (attempt $i)"; sleep 10
+            echo "trades table not found yet; is the Render app running? (attempt $i)"; sleep 10
           done
+          echo "::error::The trades table was never created. Check the Render logs for 'Started SettleWatchApplication'."
           exit 1
       - name: Seed
-        env:
-          DATABASE_URL: ${{ secrets.SEED_DATABASE_URL }}
         run: psql "$DATABASE_URL" -v rows=${{ inputs.rows }} -f perf/seed_trades.sql
