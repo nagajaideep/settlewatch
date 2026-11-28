@@ -2,6 +2,13 @@
 
 **A trade settlement tracker for a custody bank that watches its own health. When something breaks, it works out the likely cause and opens an incident ticket on its own.**
 
+**🔗 Live demo: [settlewatch.onrender.com](https://settlewatch.onrender.com)**: settlement dashboard over ~500k trades.
+Try [client positions](https://settlewatch.onrender.com/clients?clientId=CL01234),
+[book a trade](https://settlewatch.onrender.com/book), the
+[REST API](https://settlewatch.onrender.com/api/settlements/summary) or
+[live metrics](https://settlewatch.onrender.com/actuator/prometheus).
+<sub>Hosted on a free tier: if it's been idle, the first load takes about a minute while the app wakes up.</sub>
+
 SettleWatch books securities trades, runs them through a T+1 settlement cycle (settled, pending or failed,
 with real fail reasons such as SSI mismatches) and reports client positions. Around that core it has the
 production tooling a bank runs on: tuned SQL, Prometheus metrics, Grafana dashboards, alerting, and a
