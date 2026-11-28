@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head(${i.key})}"></head>
+<body>
+<div th:replace="~{fragments :: nav}"></div>
+<main>
+    <p><a th:href="@{/incidents}">← All incidents</a></p>
+    <h1 th:text="${i.key} + ' · ' + ${i.summary}"></h1>
+    <section class="tiles">
+        <div class="tile"><span class="label">Status</span><span class="value" th:text="${i.status}"></span></div>
+        <div class="tile"><span class="label">Priority</span><span class="value" th:text="${i.priority}"></span></div>
+        <div class="tile"><span class="label">Alert → ticket</span>
+            <span class="value" th:text="${T(com.settlewatch.ops.Incident).human(i.timeToTicket())}"></span></div>
+        <div class="tile"><span class="label">Open for</span>
+            <span class="value" th:text="${T(com.settlewatch.ops.Incident).human(i.openFor())}"></span></div>
+    </section>
+    <h2>Probable cause</h2>
+    <p class="cause" th:text="${i.probableCause}"></p>
+    <p th:if="${i.jiraUrl}">Jira: <a th:href="${i.jiraUrl}" th:text="${i.jiraKey}" target="_blank"></a></p>
+
+    <h2>Timeline</h2>
+    <ul class="timeline">
+        <li th:if="${i.alertStartedAt}"><b th:text="${#temporals.format(i.alertStartedAt, 'HH:mm:ss', 'UTC')}"></b> alert condition started</li>
+        <li><b th:text="${#temporals.format(i.createdAt, 'HH:mm:ss', 'UTC')}"></b> ticket raised with diagnosis</li>
+        <li th:each="e : ${i.events}"><b th:text="${#temporals.format(e.at, 'HH:mm:ss', 'UTC')}"></b> <span th:text="${e.message}"></span></li>
+    </ul>
+
+    <h2>Ticket</h2>
+    <pre class="ticket" th:text="${i.bodyMarkdown}"></pre>
+</main>
+</body>
+</html>

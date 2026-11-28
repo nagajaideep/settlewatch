@@ -38,3 +38,9 @@ button { padding: 8px 14px; border: 0; border-radius: 4px; background: var(--bra
 button.small { padding: 3px 10px; font-size: 12px; }
 .inline { display: flex; gap: 8px; }
 .hint { color: var(--muted); }
+.wrap { white-space: normal !important; min-width: 280px; }
+.timeline { background: var(--panel); border: 1px solid var(--line); padding: 12px 12px 12px 32px; border-radius: 6px; }
+.timeline li { margin: 4px 0; }
+.ticket { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px;
+          white-space: pre-wrap; word-break: break-word; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.cause { background: var(--panel); border-left: 4px solid var(--err); padding: 10px 14px; border-radius: 4px; }

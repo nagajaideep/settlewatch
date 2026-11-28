@@ -28,6 +28,7 @@ public class ChaosService {
     private final AtomicReference<Double> failureRateOverride = new AtomicReference<>();
     private final AtomicLong apiLatencyMs = new AtomicLong();
     private final AtomicInteger hoggedConnections = new AtomicInteger();
+    private final java.util.Set<Integer> hogBackendPids = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final ExecutorService hogPool = Executors.newVirtualThreadPerTaskExecutor();
 
     public ChaosService(JdbcTemplate jdbc) {
@@ -68,11 +69,24 @@ public class ChaosService {
         for (int i = 0; i < connections; i++) {
             hogPool.submit(() -> {
                 hoggedConnections.incrementAndGet();
+                Integer[] pid = new Integer[1];
                 try {
-                    jdbc.execute("SELECT pg_sleep(" + seconds + ")");
+                    jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) conn -> {
+                        try (var st = conn.createStatement()) {
+                            var rs = st.executeQuery("SELECT pg_backend_pid()");
+                            rs.next();
+                            pid[0] = rs.getInt(1);
+                            hogBackendPids.add(pid[0]);
+                            st.execute("SELECT pg_sleep(" + seconds + ")");
+                        }
+                        return null;
+                    });
                 } catch (Exception e) {
-                    log.error("CHAOS connection hog ended with error: {}", e.getMessage());
+                    log.warn("CHAOS connection hog ended early: {}", e.getMessage());
                 } finally {
+                    if (pid[0] != null) {
+                        hogBackendPids.remove(pid[0]);
+                    }
                     hoggedConnections.decrementAndGet();
                 }
             });
@@ -86,6 +100,15 @@ public class ChaosService {
     public void reset() {
         failureRateOverride.set(null);
         apiLatencyMs.set(0);
-        log.warn("CHAOS reset: all injected faults cleared (running connection hogs finish on their own)");
+        int cancelled = 0;
+        for (Integer pid : java.util.List.copyOf(hogBackendPids)) {
+            try {
+                Boolean ok = jdbc.queryForObject("SELECT pg_cancel_backend(?)", Boolean.class, pid);
+                cancelled += Boolean.TRUE.equals(ok) ? 1 : 0;
+            } catch (Exception e) {
+                log.warn("CHAOS could not cancel hog backend {}: {}", pid, e.getMessage());
+            }
+        }
+        log.warn("CHAOS reset: injected faults cleared, {} held connections released", cancelled);
     }
 }

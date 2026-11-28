@@ -7,6 +7,9 @@ spring:
     password: ${DB_PASSWORD:settlewatch}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:10}
+      # 0 idle connections lets a serverless Postgres (Neon) scale to zero when the app is quiet
+      minimum-idle: ${DB_MIN_IDLE:0}
+      idle-timeout: ${DB_IDLE_TIMEOUT_MS:120000}
       pool-name: settlewatch-pool
   jpa:
     open-in-view: false
@@ -34,6 +37,20 @@ settlewatch:
     # Baseline probability that a due trade fails settlement (simulated market reality)
     failure-rate: ${SETTLEMENT_FAILURE_RATE:0.03}
     settlement-cycle-days: 1   # T+1 (US markets since May 2024)
+    # Quiet mode: after this long with no bookings or settlements, sweep only every idle-sweep-interval-ms.
+    # Keeps the database idle (and free-tier compute hours unused) when nobody is using the app.
+    active-window-ms: ${SETTLEMENT_ACTIVE_WINDOW_MS:600000}
+    idle-sweep-interval-ms: ${SETTLEMENT_IDLE_SWEEP_MS:900000}
+  security:
+    # When set, POST /api/admin/** requires header X-Admin-Token
+    admin-token: ${ADMIN_TOKEN:}
+    # When set, /actuator/prometheus requires "Authorization: Bearer <token>"
+    metrics-token: ${METRICS_TOKEN:}
+    # When set, POST /ops/alerts requires "Authorization: Bearer <token>"
+    webhook-token: ${SRE_WEBHOOK_TOKEN:}
+  sre-bot:
+    # Where alert webhooks received at /ops/alerts are forwarded (the embedded or sidecar SRE bot)
+    url: ${SRE_BOT_URL:http://127.0.0.1:8000}
 
 management:
   endpoints:
@@ -52,6 +69,11 @@ management:
         http.server.requests: true
       slo:
         http.server.requests: 50ms,100ms,250ms,500ms,1s,2s
+      # bound the histogram so it stays small (Grafana Cloud free tier counts active series)
+      minimum-expected-value:
+        http.server.requests: 5ms
+      maximum-expected-value:
+        http.server.requests: 10s
 
 logging:
   file:

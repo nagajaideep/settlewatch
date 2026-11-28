@@ -28,7 +28,7 @@ class SettlementEngineTest {
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final SettlementMetrics metrics = new SettlementMetrics(registry);
     private final ChaosService chaos = new ChaosService(mock(JdbcTemplate.class));
-    private final SettlementProperties props = new SettlementProperties(1000, 500, 0.0, 1);
+    private final SettlementProperties props = SettlementProperties.of(1000, 500, 0.0, 1);
 
     private Trade trade(String ref) {
         return new Trade(ref, "CL1", "US0378331005", Side.BUY, BigDecimal.ONE, BigDecimal.TEN, "USD", "CP",

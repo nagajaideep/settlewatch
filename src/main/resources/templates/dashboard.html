@@ -16,7 +16,7 @@
             <span class="value" th:text="${#numbers.formatInteger(summary.settled, 1, 'COMMA')}"></span></div>
         <div class="tile warn"><span class="label">Failed</span>
             <span class="value" th:text="${#numbers.formatInteger(summary.failed, 1, 'COMMA')}"></span></div>
-        <div class="tile"><span class="label">Fail rate</span>
+        <div class="tile"><span class="label">Fail rate (all time)</span>
             <span class="value" th:text="${#numbers.formatDecimal(summary.failRatePercent(), 1, 2)} + '%'"></span></div>
     </section>
 

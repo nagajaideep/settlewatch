@@ -1,6 +1,8 @@
 package com.settlewatch.web;
 
 import com.settlewatch.domain.Side;
+import com.settlewatch.ops.Incident;
+import com.settlewatch.ops.IncidentRepository;
 import com.settlewatch.domain.TradeStatus;
 import com.settlewatch.service.TradeService;
 import org.springframework.stereotype.Controller;
@@ -17,9 +19,27 @@ import java.math.BigDecimal;
 public class UiController {
 
     private final TradeService service;
+    private final IncidentRepository incidents;
 
-    public UiController(TradeService service) {
+    public UiController(TradeService service, IncidentRepository incidents) {
         this.service = service;
+        this.incidents = incidents;
+    }
+
+    @GetMapping("/incidents")
+    public String incidents(Model model) {
+        model.addAttribute("incidents", incidents.recent(50));
+        model.addAttribute("stats", incidents.stats());
+        return "incidents";
+    }
+
+    @GetMapping("/incidents/{key}")
+    public String incident(@org.springframework.web.bind.annotation.PathVariable String key, Model model) {
+        Incident incident = incidents.byKey(key)
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "No incident " + key));
+        model.addAttribute("i", incident);
+        return "incident";
     }
 
     @GetMapping("/")

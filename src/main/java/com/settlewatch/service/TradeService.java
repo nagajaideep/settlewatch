@@ -29,12 +29,15 @@ public class TradeService {
     private final SettlementProperties props;
     private final SettlementMetrics metrics;
     private final Clock clock;
+    private final ActivityTracker activity;
 
-    public TradeService(TradeRepository trades, SettlementProperties props, SettlementMetrics metrics, Clock clock) {
+    public TradeService(TradeRepository trades, SettlementProperties props, SettlementMetrics metrics, Clock clock,
+                        ActivityTracker activity) {
         this.trades = trades;
         this.props = props;
         this.metrics = metrics;
         this.clock = clock;
+        this.activity = activity;
     }
 
     @Transactional
@@ -55,6 +58,7 @@ public class TradeService {
         Trade trade = trades.save(new Trade(ref, req.clientId(), req.isin(), req.side(), req.quantity(),
                 req.price(), req.currency(), req.counterparty(), tradeDate, settlementDate));
         metrics.tradeBooked();
+        activity.touch();
         log.info("Booked trade={} client={} isin={} side={} qty={} settle={}",
                 ref, req.clientId(), req.isin(), req.side(), req.quantity(), settlementDate);
         return trade;
@@ -106,6 +110,7 @@ public class TradeService {
     public Trade retry(String tradeRef) {
         Trade t = get(tradeRef);
         t.retry(LocalDate.now(clock));
+        activity.touch();
         log.info("Re-queued failed trade={} for settlement", tradeRef);
         return t;
     }
@@ -117,8 +122,29 @@ public class TradeService {
                 .toList();
     }
 
+    /**
+     * Counting every trade by status is a full scan (about 50-75 ms at 500k-1M rows, and far slower on a
+     * fractional CPU). The dashboard doesn't need second-level freshness, so serve it from a short cache.
+     */
+    private static final Duration SUMMARY_TTL = Duration.ofSeconds(10);
+    private final java.util.concurrent.atomic.AtomicReference<CachedSummary> summaryCache =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
+    private record CachedSummary(SettlementSummary value, java.time.Instant expires) {
+    }
+
     @Transactional(readOnly = true)
     public SettlementSummary summary() {
+        CachedSummary cached = summaryCache.get();
+        if (cached != null && clock.instant().isBefore(cached.expires())) {
+            return cached.value();
+        }
+        SettlementSummary fresh = computeSummary();
+        summaryCache.set(new CachedSummary(fresh, clock.instant().plus(SUMMARY_TTL)));
+        return fresh;
+    }
+
+    private SettlementSummary computeSummary() {
         Map<String, Long> byStatus = new TreeMap<>();
         trades.countByStatus().forEach(s -> byStatus.put(s.getStatus(), s.getCnt()));
         Map<String, Long> reasons = new TreeMap<>();

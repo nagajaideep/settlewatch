@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('Incidents')}"></head>
+<body>
+<div th:replace="~{fragments :: nav}"></div>
+<main>
+    <h1>Incidents</h1>
+    <p class="hint">Raised automatically by the SRE bot when a monitoring alert fires: it collects evidence,
+        diagnoses a probable cause and assigns an ITIL priority. Tickets marked DRILL came from planned fault
+        injection.</p>
+    <section class="tiles">
+        <div class="tile"><span class="label">Total</span><span class="value" th:text="${stats.total}"></span></div>
+        <div class="tile warn"><span class="label">Open</span><span class="value" th:text="${stats.open}"></span></div>
+        <div class="tile"><span class="label">Drills</span><span class="value" th:text="${stats.drills}"></span></div>
+        <div class="tile"><span class="label">Avg alert → ticket</span>
+            <span class="value" th:text="${stats.avgSecondsToTicket == null} ? '-' : ${#numbers.formatDecimal(stats.avgSecondsToTicket, 1, 0)} + 's'"></span></div>
+        <div class="tile"><span class="label">Avg time open</span>
+            <span class="value" th:text="${stats.avgSecondsOpen == null} ? '-' : ${#numbers.formatDecimal(stats.avgSecondsOpen / 60, 1, 1)} + ' min'"></span></div>
+    </section>
+
+    <table class="grid" style="margin-top:20px">
+        <thead>
+        <tr><th>Key</th><th>Priority</th><th>Status</th><th>Alert</th><th>Probable cause</th><th>Raised</th>
+            <th>Alert → ticket</th><th>Open for</th></tr>
+        </thead>
+        <tbody>
+        <tr th:each="i : ${incidents}">
+            <td><a th:href="@{/incidents/{k}(k=${i.key})}" th:text="${i.key}"></a></td>
+            <td><span th:class="'badge ' + (${i.priority} == 'P1' ? 'failed' : 'pending')" th:text="${i.priority}"></span></td>
+            <td><span th:class="'badge ' + (${i.status} == 'OPEN' ? 'failed' : 'settled')" th:text="${i.status}"></span>
+                <span th:if="${i.drill}" class="badge pending">DRILL</span></td>
+            <td th:text="${i.alertname}"></td>
+            <td class="wrap" th:text="${#strings.abbreviate(i.probableCause, 140)}"></td>
+            <td th:text="${#temporals.format(i.createdAt, 'yyyy-MM-dd HH:mm', 'UTC')} + ' UTC'"></td>
+            <td th:text="${T(com.settlewatch.ops.Incident).human(i.timeToTicket())}"></td>
+            <td th:text="${T(com.settlewatch.ops.Incident).human(i.openFor())}"></td>
+        </tr>
+        <tr th:if="${#lists.isEmpty(incidents)}"><td colspan="8" class="empty">No incidents yet</td></tr>
+        </tbody>
+    </table>
+</main>
+</body>
+</html>

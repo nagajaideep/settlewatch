@@ -27,8 +27,8 @@ class TradeServiceTest {
     // Friday 2026-11-20
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-20T15:00:00Z"), ZoneOffset.UTC);
     private final TradeRepository repo = mock(TradeRepository.class);
-    private final TradeService service = new TradeService(repo, new SettlementProperties(1000, 100, 0.0, 1),
-            new SettlementMetrics(new SimpleMeterRegistry()), clock);
+    private final TradeService service = new TradeService(repo, SettlementProperties.of(1000, 100, 0.0, 1),
+            new SettlementMetrics(new SimpleMeterRegistry()), clock, new ActivityTracker(clock));
 
     private BookTradeRequest request(String ref) {
         return new BookTradeRequest(ref, "CL1", "US0378331005", Side.BUY, BigDecimal.TEN, BigDecimal.ONE,
@@ -69,5 +69,14 @@ class TradeServiceTest {
     @Test
     void searchRequiresAFilter() {
         assertThatThrownBy(() -> service.search(null, null, null, 0, 10)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void summaryIsCachedBriefly() {
+        when(repo.countByStatus()).thenReturn(java.util.List.of());
+        when(repo.failuresByReasonSince(any())).thenReturn(java.util.List.of());
+        service.summary();
+        service.summary();
+        verify(repo, times(1)).countByStatus();
     }
 }

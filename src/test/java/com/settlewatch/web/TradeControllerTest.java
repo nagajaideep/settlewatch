@@ -1,6 +1,10 @@
 package com.settlewatch.web;
 
+import com.settlewatch.config.SecurityProperties;
 import com.settlewatch.domain.*;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Import;
 import com.settlewatch.service.ChaosService;
 import com.settlewatch.service.SettlementEngine;
 import com.settlewatch.service.TradeService;
@@ -22,7 +26,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(TradeController.class)
+@Import(TradeControllerTest.Props.class)
 class TradeControllerTest {
+
+    @TestConfiguration
+    @EnableConfigurationProperties(SecurityProperties.class)
+    static class Props {
+    }
+
 
     @Autowired
     MockMvc mvc;

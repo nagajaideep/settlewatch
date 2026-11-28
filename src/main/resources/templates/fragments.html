@@ -13,7 +13,7 @@
         <a th:href="@{/}">Dashboard</a>
         <a th:href="@{/clients}">Client positions</a>
         <a th:href="@{/book}">Book trade</a>
-        <a href="/actuator/prometheus" target="_blank">Metrics</a>
+        <a th:href="@{/incidents}">Incidents</a>
     </nav>
     <div class="flash ok" th:if="${message}" th:text="${message}"></div>
     <div class="flash err" th:if="${error}" th:text="${error}"></div>
